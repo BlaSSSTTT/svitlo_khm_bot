@@ -30,6 +30,10 @@ FONT_C = _pick(_L + "DejaVuSansCondensed.ttf", _D + "DejaVuSansCondensed.ttf", _
 QUEUES = [f"{q}.{s}" for q in range(1, 7) for s in (1, 2)]
 BLUE = (142, 169, 219)
 ORANGE = (240, 160, 90)
+HL_BG = (255, 240, 170)       # фон виділеної підчерги
+HL_BLUE = (70, 110, 200)      # «немає світла» у виділеній підчерзі
+HL_ORANGE = (225, 120, 40)
+HL_FRAME = (200, 40, 40)
 GRID = (150, 150, 150)
 DARK = (60, 60, 60)
 TEXT = (30, 30, 30)
@@ -101,7 +105,7 @@ def parse(text):
     return date, sched
 
 
-def render(date, sched, out, note="", added=None, from_hour=None):
+def render(date, sched, out, note="", added=None, from_hour=None, highlight=None):
     f = lambda p, s: ImageFont.truetype(p, s)
     title_f, hdr_f, cell_f, big_f, num_f, small_f = (
         f(FONT_B, 26), f(FONT_C, 14), f(FONT_B, 15), f(FONT, 22), f(FONT, 17), f(FONT, 15))
@@ -128,14 +132,24 @@ def render(date, sched, out, note="", added=None, from_hour=None):
     hx = x0 + qcol + subcol
     ty = y0 + hdr_h
 
+    # фон виділеної підчерги
+    if highlight in QUEUES:
+        hy = ty + QUEUES.index(highlight) * row_h
+        d.rectangle((x0 + qcol, hy, x0 + table_w, hy + row_h), fill=HL_BG)
+
     # зафарбовані клітинки
     for i, q in enumerate(QUEUES):
+        hl = q == highlight
         for h in range(24):
             if sched[q][h]:
                 cx = hx + h * hcol
                 cy = ty + i * row_h
                 is_added = bool(added and added.get(q) and added[q][h])
-                d.rectangle((cx, cy, cx + hcol, cy + row_h), fill=ORANGE if is_added else BLUE)
+                if hl:
+                    color = HL_ORANGE if is_added else HL_BLUE
+                else:
+                    color = ORANGE if is_added else BLUE
+                d.rectangle((cx, cy, cx + hcol, cy + row_h), fill=color)
 
     # шапка
     d.multiline_text((x0 + (qcol + subcol) / 2, y0 + hdr_h / 2), "Черга/\nпідчерга",
@@ -152,8 +166,11 @@ def render(date, sched, out, note="", added=None, from_hour=None):
     # рядки
     for i, q in enumerate(QUEUES):
         cy = ty + i * row_h
-        d.text((x0 + qcol + subcol / 2, cy + row_h / 2), q + ".", font=cell_f, fill=TEXT, anchor="mm")
-        d.text((dx + durcol / 2, cy + row_h / 2), str(sum(sched[q])), font=num_f, fill=TEXT, anchor="mm")
+        hl = q == highlight
+        d.text((x0 + qcol + subcol / 2, cy + row_h / 2), q + ".", font=cell_f,
+               fill=HL_FRAME if hl else TEXT, anchor="mm")
+        d.text((dx + durcol / 2, cy + row_h / 2), str(sum(sched[q])),
+               font=f(FONT_B, 18) if hl else num_f, fill=HL_FRAME if hl else TEXT, anchor="mm")
         if i % 2 == 0:
             d.text((x0 + qcol / 2, cy + row_h), q[0], font=big_f, fill=TEXT, anchor="mm")
 
@@ -168,6 +185,11 @@ def render(date, sched, out, note="", added=None, from_hour=None):
     for xx in [x0 + qcol, hx] + [hx + h * hcol for h in range(1, 25)]:
         top = ty if xx == x0 + qcol else y0
         d.line((xx, top, xx, bottom), fill=GRID)
+
+    # рамка навколо виділеної підчерги
+    if highlight in QUEUES:
+        hy = ty + QUEUES.index(highlight) * row_h
+        d.rectangle((x0 + qcol - 1, hy - 1, right + 1, hy + row_h + 1), outline=HL_FRAME, width=3)
 
     # лінія «оновлення з HH:00»
     if from_hour:
@@ -185,6 +207,10 @@ def render(date, sched, out, note="", added=None, from_hour=None):
         ox = lx + 300
         d.rectangle((ox, ly, ox + 28, ly + 28), fill=ORANGE)
         d.text((ox + 42, ly + 14), "Додаткові відключення", font=small_f, fill=TEXT, anchor="lm")
+    if highlight in QUEUES:
+        tx = x0 + 340 + 300 + (300 if added and any(any(v) for v in added.values()) else 0)
+        d.rectangle((tx, ly, tx + 28, ly + 28), fill=HL_BG, outline=HL_FRAME, width=3)
+        d.text((tx + 42, ly + 14), f"Твоя підчерга {highlight}", font=small_f, fill=TEXT, anchor="lm")
     d.text((x0 + 10, ly + 65), "Прогноз — оператор системи передачі може змінити обсяг та час обмежень",
            font=f(FONT, 13), fill=(110, 110, 110), anchor="lm")
 
