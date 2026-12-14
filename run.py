@@ -289,18 +289,23 @@ def caption(v, queue):
     return c
 
 
-def make_png(v):
+def make_png(v, queue=""):
     buf = io.BytesIO()
-    render(v["date"], v["sched"], buf, note=v["note"], added=v["added"], from_hour=v.get("from_hour"))
+    render(v["date"], v["sched"], buf, note=v["note"], added=v["added"],
+           from_hour=v.get("from_hour"), highlight=queue or None)
     return buf.getvalue()
 
 
-def send_view(st, uid, v, png=None):
-    if png is None:
-        png = make_png(v)
+def send_view(st, uid, v, pngs=None):
+    """pngs — кеш {підчерга: картинка}, щоб не малювати однакові картинки двічі."""
+    queue = st["subs"].get(str(uid), "")
+    if pngs is None:
+        pngs = {}
+    if queue not in pngs:
+        pngs[queue] = make_png(v, queue)
     try:
-        api("sendPhoto", data={"chat_id": uid, "caption": caption(v, st["subs"].get(str(uid), ""))},
-            files={"photo": (f"gpv_{v['date']}.png", png, "image/png")})
+        api("sendPhoto", data={"chat_id": uid, "caption": caption(v, queue)},
+            files={"photo": (f"gpv_{v['date']}.png", pngs[queue], "image/png")})
         return True
     except RuntimeError as e:
         log("Не вдалося надіслати", uid, e)
@@ -425,10 +430,10 @@ def check_channel(st):
         if k < len(new) - 1:
             log("Пропущений пост", mid, "враховано без розсилки")
             continue
-        png = make_png(v)
+        pngs = {}
         n = 0
         for uid in list(st["subs"]):
-            n += send_view(st, int(uid), v, png)
+            n += send_view(st, int(uid), v, pngs)
             time.sleep(0.1)
         st["last_date"] = date
         st["last_got"] = now_kyiv().strftime("%d.%m %H:%M")
