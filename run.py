@@ -181,23 +181,39 @@ def parse_post(text):
     return date, sched
 
 
+UPD_TIME = re.compile(r"(?:оновлен|змінен)\w*[\s,]*(з|о|об)?\s*(\d{1,2})[:.](\d{2})", re.I)
+
+
 def update_note(text):
-    """'' для звичайного графіка; 'оновлено з 11:00' / 'оновлено 23:20' / 'оновлено' для оновленого."""
+    """'' для звичайного графіка; 'оновлено з 11:00' / 'оновлено 23:20' / 'оновлено' для оновленого.
+    Розуміє «оновлено з 11:00», «оновлено 23:20», «(оновлення, 17:00)»."""
     low = text.lower()
     if "оновлен" not in low and "змінен" not in low and "додатков" not in low:
         return ""
-    m = re.search(r"(?:оновлен|змінен)\w*\s*(з|о|об)?\s*(\d{1,2}[:.]\d{2})", text, re.I)
+    m = UPD_TIME.search(text)
     if m:
-        return "оновлено " + (m.group(1) + " " if m.group(1) else "") + m.group(2).replace(".", ":")
+        return "оновлено " + (m.group(1) + " " if m.group(1) else "") + f"{int(m.group(2)):02d}:{m.group(3)}"
     return "оновлено"
 
 
+def update_hour(text, date):
+    """З котрої години діє оновлення — лише якщо графік на СЬОГОДНІ
+    (для завтрашнього дня час у пості — це просто коли опублікували)."""
+    m = UPD_TIME.search(text)
+    if not m or date != now_kyiv().strftime("%d.%m.%Y"):
+        return None
+    h = int(m.group(2)) + (1 if int(m.group(3)) >= 30 else 0)
+    return h if 0 < h < 24 else None
+
+
 def build_view(st, text, edited=False):
-    """Що саме показувати: для «Додаткових годин» — об'єднує з попереднім графіком на цю дату."""
+    """Що саме показувати:
+    - «Додаткові години» — додаються до попереднього графіка на цю дату;
+    - оновлення посеред дня (з 17:00) — до 17:00 лишається попередній графік, далі — новий."""
     date, s = parse_post(text)
     note = update_note(text)
     base = st.get("by_date", {}).get(date)
-    v = {"date": date, "note": note, "prev": None, "added": None, "no_base": False}
+    v = {"date": date, "note": note, "prev": None, "added": None, "no_base": False, "from_hour": None}
     if "додатков" in text.lower():
         v["kind"] = "add"
         if base:
@@ -211,8 +227,23 @@ def build_view(st, text, edited=False):
         if not note and edited:
             v["note"] = "оновлено"
         v["sched"] = s
-        v["prev"] = base if v["kind"] == "upd" else None
+        if v["kind"] == "upd" and base:
+            v["prev"] = base
+            fh = update_hour(text, date)
+            if fh:
+                # минулі години: що було в попередньому графіку (+ що вказано в новому)
+                v["sched"] = {q: [(base[q][h] or s[q][h]) if h < fh else s[q][h] for h in range(24)] for q in s}
+                v["from_hour"] = fh
+                if " з " not in v["note"] and v["note"] != "оновлено":
+                    v["note"] = v["note"].replace("оновлено ", "оновлено з ")
     return v
+
+
+def changed_hours(v, queue):
+    """Години підчерги, які відрізняються від попереднього графіка (з моменту оновлення)."""
+    fh = v.get("from_hour") or 0
+    a, b = v["prev"].get(queue, [False] * 24), v["sched"].get(queue, [False] * 24)
+    return [h for h in range(fh, 24) if a[h] != b[h]]
 
 
 def hours_of(sched, queue):
@@ -245,19 +276,22 @@ def caption(v, queue):
         now_h = hours_of(sched, queue)
         c += f"\nТвоя підчерга {queue}: " + (format_ranges(now_h) or "без відключень")
         if v["kind"] == "upd" and v["prev"] is not None:
-            old_h = hours_of(v["prev"], queue)
-            c += "\n✅ Для твоєї підчерги без змін" if old_h == now_h else \
-                 "\n⚠️ Було: " + (format_ranges(old_h) or "без відключень")
+            if not changed_hours(v, queue):
+                c += "\n✅ Для твоєї підчерги без змін"
+            else:
+                fh = v.get("from_hour") or 0
+                old_h = [h for h in hours_of(v["prev"], queue) if h >= fh]
+                c += "\n⚠️ Було" + (f" (після {fh:02d}:00)" if fh else "") + ": " + \
+                     (format_ranges(old_h) or "без відключень")
     elif v["kind"] == "upd" and v["prev"] is not None:
-        changed = [q for q in sorted(sched) if sched[q] != v["prev"].get(q)]
-        if changed:
-            c += "\nЗмінилося для підчерг: " + ", ".join(changed)
+        changed = [q for q in sorted(sched) if changed_hours(v, q)]
+        c += ("\nЗмінилося для підчерг: " + ", ".join(changed)) if changed else "\nГодини не змінилися"
     return c
 
 
 def make_png(v):
     buf = io.BytesIO()
-    render(v["date"], v["sched"], buf, note=v["note"], added=v["added"])
+    render(v["date"], v["sched"], buf, note=v["note"], added=v["added"], from_hour=v.get("from_hour"))
     return buf.getvalue()
 
 
@@ -344,7 +378,7 @@ def process_updates(st, wait=0):
             reply(uid, HELP)
 
 
-STATE_VERSION = 2
+STATE_VERSION = 3
 
 
 def rebuild_from_channel(st, posts):
