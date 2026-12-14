@@ -101,7 +101,7 @@ def parse(text):
     return date, sched
 
 
-def render(date, sched, out, note="", added=None):
+def render(date, sched, out, note="", added=None, from_hour=None):
     f = lambda p, s: ImageFont.truetype(p, s)
     title_f, hdr_f, cell_f, big_f, num_f, small_f = (
         f(FONT_B, 26), f(FONT_C, 14), f(FONT_B, 15), f(FONT, 22), f(FONT, 17), f(FONT, 15))
@@ -168,6 +168,11 @@ def render(date, sched, out, note="", added=None):
     for xx in [x0 + qcol, hx] + [hx + h * hcol for h in range(1, 25)]:
         top = ty if xx == x0 + qcol else y0
         d.line((xx, top, xx, bottom), fill=GRID)
+
+    # лінія «оновлення з HH:00»
+    if from_hour:
+        lx_ = hx + from_hour * hcol
+        d.line((lx_, y0 + 4, lx_, bottom + 6), fill=(210, 50, 40), width=4)
 
     # легенда
     ly = bottom + 25
